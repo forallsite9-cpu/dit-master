@@ -65,7 +65,7 @@ const CFG={apiKey:"",authDomain:"",projectId:"",appId:""};
 // ============ STANDALONE (GitHub Pages) SETTINGS ============
 const STANDALONE=true;
 // Paste your Google OAuth Client ID between the quotes to turn on Google Sheet sync (see README). Empty = data stays on this device only.
-const GCLIENT='';
+const GCLIENT='242290724392-r9p8hs4dm5l7dh7mt8hc34n0upo9bskc.apps.googleusercontent.com';
 let gtok=null,gexp=0,gcl=null;
 function gAuth(){return new Promise((res,rej)=>{
   if(gtok&&Date.now()<gexp)return res(gtok);
