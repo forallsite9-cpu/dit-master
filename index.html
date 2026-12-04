@@ -162,7 +162,7 @@ function put(path,val){
 function goDay(v,stay){if(!v)return;flush();DATE=v;loadShots();if(!stay)TAB='log';closeSheet();render()}
 function projSheet(){
   $('shb').innerHTML='<h2>Clients / Productions</h2>'+Object.entries(P).sort((a,b)=>(b[1].ts||0)-(a[1].ts||0)).map(([id,p])=>`<div class="tt" style="margin-bottom:8px"><button class="ch ${id==pid?'on':''}" style="flex:1;text-align:left" data-i="${id}" onclick="setProj(this.dataset.i)">${esc(p.name)}</button><span><button data-i="${id}" onclick="renProj(this.dataset.i)">✎</button><button data-i="${id}" onclick="delProj(this.dataset.i)">✕</button></span></div>`).join('')+
-  '<label>New client / production</label><input id="np" placeholder="e.g. Netflix - Series X"><div class="row" style="margin-top:8px"><button class="pb" onclick="newProj()">Create</button><button onclick="closeSheet()">Close</button></div>';
+  '<label>New client / production</label><input id="np" placeholder="e.g. Netflix - Series X"><div class="row" style="margin-top:8px"><button class="pb" onclick="newProj()">Create</button><button onclick="closeSheet()">Close</button></div><button onclick="restore()" style="width:100%;margin-top:6px;background:var(--l)">♻ Restore from backup file (.json)</button>';
   $('sh').style.display='flex';
 }
 function mkProj(name){const id='c_'+name.toLowerCase().replace(/[^a-z0-9]+/g,'-'),o={name,ts:Date.now()};P[id]=o;if(ON)db.collection('projects').doc(id).set(o);else W('dit_P',P);return id}
@@ -252,12 +252,32 @@ function pdf(){
   Object.values(SH).sort((a,b)=>a.ts-b.ts).forEach(s=>{doc.addPage();doc.setFontSize(11);doc.text(`${PN()} - ${DATE} - ${s.cap||'Screenshot'}`,30,28);
     const p=doc.getImageProperties(s.img);let w=780,hh=w*p.height/p.width;if(hh>520){hh=520;w=hh*p.width/p.height}doc.addImage(s.img,'JPEG',30,40,w,hh)});
   saveFile(`DIT_${PN()}_${DATE}.pdf`.replace(/[^\w.-]+/g,'_'),doc.output('blob'))}
-async function dump(){const o={app:'dit',v:2,name:PN(),days:{},events:EV()};
+async function dump(){const o={app:'dit',v:2,name:PN(),days:{},events:EV(),profiles:L('dit_dp_'+pid)||{}};
   if(ON){const s=await pref().collection('days').get();for(const d of s.docs){const sh={};(await d.ref.collection('shots').get()).forEach(x=>sh[x.id]=x.data());o.days[d.id]={...d.data(),shots:sh}}}
   else for(const k of Object.keys(D))o.days[k]={...D[k],shots:L('dit_S_'+pid+'_'+k)||{}};return o}
+// ---------- change the date of an existing day / start screen with restore ----------
+let DS_={};
+function dateSheet(d0){const o=d0||DATE;DS_={old:o,nw:o};$('shb').innerHTML=`<h2>Edit date of this shoot day</h2><p><small>Moves all cards, folders, notes and screenshots of <b>${esc(o)}</b> to the new date. Google Sheet rows are updated too.</small></p><label>New date</label><input type="date" value="${esc(o)}" onchange="DS_.nw=this.value"><div class="row" style="margin-top:12px"><button class="pb" onclick="saveDate()">Save</button><button onclick="closeSheet()">Cancel</button></div>`;$('sh').style.display='flex'}
+function saveDate(){const o=DS_.old,n=DS_.nw;if(!n){toast('Pick a date');return}if(n==o){closeSheet();return}
+  if(!D[o]){closeSheet();goDay(n,1);return}
+  const dst=D[n];if(dst&&(Object.keys(dst.c||{}).length||Object.keys(dst.f||{}).length))ask(`${n} already has data. Merge the data of ${o} into it?`,()=>moveDay(o,n),'Merge');else moveDay(o,n)}
+function moveDay(o,n){const src=D[o],dst=D[n],cs=Object.entries(src.c||{});
+  cs.forEach(([id,c])=>{Q[pid+'|'+o+'|'+c.card]={pid,date:o,card:c.card,op:'del'}});
+  if(dst){dst.c=dst.c||{};dst.f=dst.f||{};dst.h=dst.h||{};dst.x=dst.x||{};
+    cs.forEach(([id,c])=>{let k=id;while(dst.c[k])k=id+'_'+Math.floor(Math.random()*1000);dst.c[k]=c});
+    Object.entries(src.f||{}).forEach(([id,f])=>{dst.f[id+'m']=f});
+    ['snd','stl','oth'].forEach(k=>{const v=(parseFloat((src.x||{})[k])||0)+(parseFloat(dst.x[k])||0);if(v)dst.x[k]=String(v)});
+    Object.entries(src.h||{}).forEach(([k,v])=>{if(v&&!dst.h[k])dst.h[k]=v});dst.n=[dst.n,src.n].filter(Boolean).join('\n')}
+  else D[n]=src;
+  delete D[o];
+  const so=L('dit_S_'+pid+'_'+o)||{},sn=L('dit_S_'+pid+'_'+n)||{};W('dit_S_'+pid+'_'+n,{...sn,...so});W('dit_S_'+pid+'_'+o,{});
+  W('dit_D_'+pid,D);
+  Object.values(D[n].c||{}).forEach(c=>{Q[pid+'|'+n+'|'+c.card]={pid,date:n,card:c.card,op:'up'}});saveQ();
+  DATE=n;loadShots();schedule();closeSheet();render();toast('Date changed to '+n)}
+const welcomeHtml=()=>`<div class="card"><h2>${TAB=='report'?'Report':'Welcome'}</h2><p>Create or select a client / production to begin, or restore your data from a backup file.</p><button class="pb" style="width:100%;margin-bottom:8px" onclick="projSheet()">Select or Create Client</button><button onclick="restore()" style="width:100%;margin-bottom:8px;background:var(--l)">♻ Restore from backup file (.json)</button><button onclick="syncNow()" style="width:100%;background:var(--l)">☁ Load data from Google Sheet</button></div>`;
 async function backup(){const o=await dump();saveFile(`DIT_backup_${PN()}_${DATE}.json`.replace(/[^\w.-]+/g,'_'),JSON.stringify(o))}
 function restore(){const r=$('rf');r.onchange=async()=>{const f=r.files[0];r.value='';if(!f)return;
-  try{const o=JSON.parse(await f.text());if(o.app!='dit')throw 0;const id=mkProj((o.name||'Restored')+' (restored)'),od=pid;pid=id;W('dit_E_'+id,o.events||{});
+  try{const o=JSON.parse(await f.text());if(o.app!='dit')throw 0;const nm0=o.name||'Restored',nm=Object.values(P).some(p=>nkey(p.name)==nkey(nm0))?nm0+' (restored)':nm0,id=mkProj(nm),od=pid;pid=id;W('dit_E_'+id,o.events||{});W('dit_dp_'+id,o.profiles||{});
     for(const [k,v] of Object.entries(o.days)){const sh=v.shots||{};delete v.shots;
       if(ON){await pref().collection('days').doc(k).set(v);for(const [i,s] of Object.entries(sh))await pref().collection('days').doc(k).collection('shots').doc(i).set(s)}
       else{const dd=L('dit_D_'+id)||{};dd[k]=v;W('dit_D_'+id,dd);W('dit_S_'+id+'_'+k,sh)}}
@@ -269,7 +289,7 @@ const HF=[['day','Shoot Day #'],['loc','Location'],['dit','DIT Name'],['mh','Mas
 const sumH=()=>{const t=stats(),st=!t.n?['','No cards yet']:t.done==t.n?['ok','ALL CLEAR - every card copied + verified on Master and Backup']:['bad',`ATTENTION - ${t.n-t.done} card(s) pending copy / verify`];
   return `<div class="sum">${[['Cards',t.n],['Clips',t.clips],['Raw (GB)',t.gb.toFixed(1)],['Proxy (GB)',t.px.toFixed(1)],['Other folders (GB)',t.ex.toFixed(1)],['DAY TOTAL (GB)',t.total.toFixed(1)],['Master Verified',t.mv+'/'+t.n],['Backup Verified',t.bv+'/'+t.n]].map(([a,b])=>`<div>${a}<b>${b}</b></div>`).join('')}</div><div id="st" class="${st[0]}">${st[1]}</div>${tdy()}`};
 const V={
-log:()=>`<div class="card"><label>Shoot Date</label><input type="date" value="${DATE}" onchange="goDay(this.value)"></div><div class="card"><div id="sm">${sumH()}</div></div><div class="card"><h2>Other Folders Today</h2><div id="fl">${folderHtml()}</div><button class="pb" onclick="folderSheet()">+ Add Folder</button></div><div class="card"><h2>Card Log</h2>`+
+log:()=>`<div class="card"><label>Shoot Date (pick a date to open that day)</label><input type="date" value="${DATE}" onchange="goDay(this.value)"><button class="ch sm" style="margin-top:8px" onclick="dateSheet()">✎ Edit the date of this day</button></div><div class="card"><div id="sm">${sumH()}</div></div><div class="card"><h2>Other Folders Today</h2><div id="fl">${folderHtml()}</div><button class="pb" onclick="folderSheet()">+ Add Folder</button></div><div class="card"><h2>Card Log</h2>`+
   (rows().map(([id,r],i)=>{const full=r.mc&&r.mv&&r.bc&&r.bv;
   return `<div class="tile${full?' full':''}"><div class="tt"><b>${i+1}. ${esc(r.card||'(no ID)')} &middot; Cam ${esc(r.cam||'?')}</b><span><button onclick="openSheet('${id}')">✎</button><button onclick="del('${id}')">✕</button></span></div>
 <small>${esc(r.clips||0)} clips &middot; ${esc(r.gb||0)} GB raw${r.px?' + '+esc(r.px)+' GB proxy':''}${r.codec?' &middot; '+esc(r.codec):''}${r.time?' &middot; '+esc(r.time):''}${r.rem?' &middot; '+esc(r.rem):''}</small>
@@ -277,10 +297,10 @@ log:()=>`<div class="card"><label>Shoot Date</label><input type="date" value="${
 <div class="row" style="margin:0">${TG.map(([k,t])=>`<button class="ch sm ${r[k]?'ok':''}" onclick="tg('${id}','${k}')">${r[k]?'✓ ':''}${t}</button>`).join('')}</div></div>`}).join('')||'<p>No cards yet. Tap "+ Add Card" below.</p>')+'</div>',
 days:()=>{const ks=[...new Set([...Object.keys(D),DATE])].sort().reverse();
   return `<div class="card"><input placeholder="Search card ID, drive name, camera, remarks..." value="${esc(SQ)}" oninput="SQ=this.value;srch()"><div id="sr">${searchHtml()}</div></div><div class="card"><h2>All shoot days - ${esc(PN())}</h2>`+ks.map(k=>{const d=D[k]||{},c=Object.values(d.c||{}),g=c.reduce((s,r)=>s+(parseFloat(r.gb)||0),0);
-  return `<div class="tt" style="margin-bottom:8px"><button class="ch ${k==DATE?'on':''}" style="flex:1;text-align:left" onclick="goDay('${k}')">${k}${d.h&&d.h.day?' · Day '+esc(d.h.day):''} · ${c.length} cards · ${g.toFixed(1)} GB</button>${D[k]?`<button onclick="delDay('${k}')">✕</button>`:''}</div>`}).join('')+'</div>'},
+  return `<div class="tt" style="margin-bottom:8px"><button class="ch ${k==DATE?'on':''}" style="flex:1;text-align:left" onclick="goDay('${k}')">${k}${d.h&&d.h.day?' · Day '+esc(d.h.day):''} · ${c.length} cards · ${g.toFixed(1)} GB</button>${D[k]?`<button onclick="dateSheet('${k}')">✎</button><button onclick="delDay('${k}')">✕</button>`:''}</div>`}).join('')+'</div>'},
 drives:()=>{const g={};Object.values(S.c).forEach(r=>{const k=(r.cam||'?').toUpperCase();g[k]=g[k]||[0,0,0];g[k][0]++;g[k][1]+=+r.clips||0;g[k][2]+=+r.gb||0});
   const ds=driveStats();
-  return `<div class="card"><h2>Shoot Details</h2><div class="grid"><div><label>Shoot Date (linked with Log)</label><input type="date" value="${DATE}" onchange="goDay(this.value,1)"></div><div><label>Shoot Day # (auto: ${autoDay(D,DATE)})</label>${inp('h.day',S.h.day)}</div>${hpick('loc','Location')}${hpick('dit','DIT Name')}${fld('Camera(s) Used','h.cams',S.h.cams)}</div><p><small>Master drive(s) today: <b>${esc(dayDrives('md'))}</b> &middot; Backup drive(s): <b>${esc(dayDrives('bd'))}</b> (automatic from Log entries)</small></p></div>`+
+  return `<div class="card"><h2>Shoot Details</h2><div class="grid"><div><label>Shoot Date (linked with Log)</label><input type="date" value="${DATE}" onchange="goDay(this.value,1)"><button class="ch sm" style="margin-top:6px" onclick="dateSheet()">✎ Edit the date of this day</button></div><div><label>Shoot Day # (auto: ${autoDay(D,DATE)})</label>${inp('h.day',S.h.day)}</div>${hpick('loc','Location')}${hpick('dit','DIT Name')}${fld('Camera(s) Used','h.cams',S.h.cams)}</div><p><small>Master drive(s) today: <b>${esc(dayDrives('md'))}</b> &middot; Backup drive(s): <b>${esc(dayDrives('bd'))}</b> (automatic from Log entries)</small></p></div>`+
   `<div class="card"><h2>Drive Status (automatic)</h2>`+(ds.map(x=>{const cls=x.cond=='Faulty'||x.pct>=95?' red':(x.pct>=80||x.cond=='Check')?'':' full';
   return `<div class="tile${cls}"><div class="tt"><b>💽 ${esc(x.d.name)}</b><span>${esc(x.d.role||'')}</span></div><small>Capacity ${x.cap?fmtGB(x.cap):'not set (Vault &gt; Edit Drive)'} &middot; Used ${fmtGB(x.used)}${x.cap?' ('+x.pct.toFixed(0)+'%)':''} &middot; Free ${x.cap?fmtGB(x.free):'-'} &middot; Added on ${DATE}: ${fmtGB(x.today)}${x.d.reusedOn?' &middot; Reused '+esc(x.d.reusedOn)+(x.d.prev?' (was '+esc(x.d.prev)+')':''):''}</small><div class="bar"><i style="width:${Math.min(100,x.pct)}%"></i></div><div class="row" style="margin:6px 0 0">${['Good','Check','Faulty'].map(o=>`<button class="ch sm ${x.cond==o?(o=='Good'?'ok':'on'):''}" data-d="${esc(x.d.name)}" data-c="${o}" onclick="setCond(this.dataset.d,this.dataset.c)">${o}</button>`).join('')}</div></div>`}).join('')||'<p>No drives yet. Add one in the Vault tab, or type a new drive name when adding a card.</p>')+'</div>'+
   '<div class="card"><h2>Camera-wise</h2><table><tr><th>Camera<th>Cards<th>Clips<th>GB</tr>'+Object.entries(g).sort().map(([k,v])=>`<tr><td>${esc(k)}<td>${v[0]}<td>${v[1]}<td>${v[2].toFixed(1)}</tr>`).join('')+'</table></div>'},
@@ -297,7 +317,7 @@ report:()=>`<div class="card">${sumH()}</div><div class="card"><h2>Notes / Issue
 
 function render(){
   cur();const a=document.activeElement,fp=a&&a.dataset&&a.dataset.p,ss=a&&a.selectionStart;
-  $('v').innerHTML=pid?V[TAB]():'<div class="card"><h2>Welcome</h2><p>Create or select a client / production to begin.</p><button class="pb" onclick="projSheet()">Select or Create Client</button></div>';
+  $('v').innerHTML=pid?V[TAB]():welcomeHtml();
   document.querySelectorAll('#nav button').forEach(b=>b.className=b.dataset.t==TAB?'on':'');
   $('fab').style.display=pid&&TAB=='log'?'':'none';
   if(fp){const e=document.querySelector(`[data-p="${fp}"]`);if(e){e.focus();try{e.setSelectionRange(ss,ss)}catch(_){}}}}
